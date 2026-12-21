@@ -20,7 +20,8 @@ shots() {
     log "    shot $1 $d: $(stat -f %z "$f" 2>/dev/null || echo failed) bytes"
   done
 }
-xcrun simctl launch "$U" com.apple.Preferences >/dev/null 2>&1
+[[ "$LAUNCH" != yes ]] || xcrun simctl launch "$U" com.apple.Preferences >/dev/null 2>&1
+log "app launched first: $LAUNCH"
 for ((r = 1; r <= ROUNDS; r++)); do
   log "round $r load$(uptime | sed 's/.*averages://')"
   for a in 180 0; do
@@ -41,6 +42,13 @@ for ((r = 1; r <= ROUNDS; r++)); do
     done
     log "  RESULT angle=$a flag=${flag:-never} light=${light:-never} reads=$reads"
     if [[ -z "$flag" || -z "$light" || $r -eq 1 ]]; then shots "r$r-$a"; fi
+    if [[ -z "$flag" && "$LAUNCH" != yes && -z "$opened" ]]; then
+      opened=1
+      log "  STUCK, opening an app"; xcrun simctl launch "$U" com.apple.Preferences 2>&1 | head -1
+      for ((i = 0; i < 20; i++)); do state "$good"; [[ "$FLAG_OK" != true ]] || break; sleep 0.5; done
+      log "    without folding again: $ST"
+      if [[ "$FLAG_OK" != true ]]; then "$H" -d "$U" -t 5 "$a" >/dev/null 2>&1; for ((i = 0; i < 20; i++)); do state "$good"; [[ "$FLAG_OK" != true ]] || break; sleep 0.5; done; log "    after the same angle: $ST"; fi
+    fi
   done
   [[ $SECONDS -lt $BUDGET ]] || break
 done
