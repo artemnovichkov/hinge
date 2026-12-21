@@ -27,7 +27,10 @@ for ((r = 1; r <= ROUNDS; r++)); do
     [[ $a == 0 ]] && good=LCD || good=LCD-1
     s=$SECONDS; "$H" -d "$U" -t 5 "$a" >/dev/null 2>&1; log "  set $a rc=$? took $((SECONDS - s))s"
     start=$SECONDS prev="" flag="" light="" reads=0
-    while [[ $((SECONDS - start)) -lt 60 ]]; do
+    late=0
+    # Ends on a read that began after the limit: a single read can outlast it.
+    while [[ $late -eq 0 ]]; do
+      [[ $((SECONDS - start)) -lt 60 ]] || late=1
       state "$good"; now=$((SECONDS - start)) reads=$((reads + 1))
       [[ "$ST" == "$prev" ]] || log "    +${now}s (read ${TOOK}s) $ST"
       prev="$ST"
