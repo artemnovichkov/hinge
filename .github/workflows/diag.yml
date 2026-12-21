@@ -1,0 +1,55 @@
+name: Diagnose folds (temporary)
+on:
+  push:
+    branches: [wait-and-github-action]
+    paths: [.github/workflows/diag.yml]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  diag:
+    name: diag ${{ matrix.xcode }}
+    runs-on: xcode-27
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { xcode: "27.1", ios: "27.1" }
+          - { xcode: "27.3", ios: "27.2" }
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo xcode-select -s "/Applications/Xcode_${{ matrix.xcode }}.app"
+      - uses: ./
+        with: { ios-version: "${{ matrix.ios }}" }
+      - name: Trace the first fold
+        run: |
+          uptime; sysctl -n hw.ncpu hw.memsize
+          PS4='+$(date +%T) ' bash -x "$(command -v hinge)" open --wait 2>&1 | grep -E 'xcrun|codesign|clang|SECONDS' | cut -c1-200
+          uptime
+      - name: Fold cycles
+        run: |
+          state() { xcrun devicectl device info displays -d "$HINGE_DEVICE" -q -j - 2>/dev/null | jq -c '[.result.displays[] | select(.type.integrated) | [.name, .active, .backlightState]]'; }
+          follow() { # seconds, wanted active display
+            local end=$((SECONDS + $1)) start=$SECONDS last="" now
+            while [[ $SECONDS -lt $end ]]; do
+              now="$(state)"
+              [[ "$now" == "$last" ]] || { echo "    +$((SECONDS - start))s $now"; last="$now"; }
+              [[ "$now" == *"\"$2\",true"* ]] && return 0
+              sleep 0.2
+            done
+            return 1
+          }
+          for round in 1 2 3 4 5 6 7 8; do
+            echo "== round $round $(date +%T) $(uptime | sed 's/.*load/load/')"
+            for step in "180 LCD-1" "0 LCD"; do
+              read -r angle want <<< "$step"
+              begin=$SECONDS; hinge "$angle" || echo "    set failed"
+              echo "  $angle: set took $((SECONDS - begin))s, reads $(hinge get)"
+              follow 40 "$want" || { echo "    NOT SWITCHED in 40 s, resending"; hinge "$angle" || true; follow 20 "$want" || echo "    STILL NOT SWITCHED"; }
+            done
+            [[ $SECONDS -lt 900 ]] || break
+            sleep 15
+          done
