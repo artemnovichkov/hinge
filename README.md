@@ -80,7 +80,7 @@ The cache keeps one build per helper version and Xcode version, and nothing prun
 A foldable has a few traps that make a naive agent report success when nothing changed. The skill covers them:
 
 - **Confirmed folds.** Setting an angle waits until CoreMotion reports it, so a non-zero exit means the fold did not happen. The agent doesn't poll to check.
-- **Display switches.** The angle and the active display are different things. The agent waits 1-2.5 s after a fold and checks which display hosts the UI with `posture` instead of assuming.
+- **Display switches.** The angle and the active display are different things. The agent folds with `--wait`, which returns once the display has switched, instead of guessing a delay.
 - **Screenshots.** A foldable has two displays, and `simctl` fails with `Invalid argument` unless it is told which one to capture. The agent uses `hinge screenshot`, which captures the display that hosts the UI.
 - **The right simulator.** With several simulators booted, `hinge` picks the only iPhone Duo and refuses to guess between several.
 - **Orientation.** `devicectl` reports success on a foldable but changes nothing. The agent rotates with Device Hub's own event.
@@ -94,6 +94,7 @@ The same tool works without an agent: from the terminal, scripts, or CI.
 hinge 120            # set the angle: 0 = closed, 180 = flat
 hinge get            # 120.0
 hinge sweep 180 0 2  # fold closed over 2 seconds
+hinge open --wait    # unfold and wait for the inner display to take over
 hinge posture        # angle, orientation, and the active display
 hinge screenshot out.png  # capture the display that hosts the UI
 hinge posture --json # the same as JSON, for scripts
@@ -116,20 +117,47 @@ ln -s "$PWD/hinge/bin/hinge" /usr/local/bin/hinge
 
 When `hinge` is on `PATH`, the skill can use it instead of its bundled copy.
 
-**On CI**, on a macOS runner with Xcode 27.1 and the iOS 27.1 simulator runtime:
+**On GitHub Actions**, the action installs `hinge`, boots an iPhone Duo simulator and
+exports it as `HINGE_DEVICE`. This captures your app in every pose:
+
+```yaml
+runs-on: xcode-27
+steps:
+  - uses: actions/checkout@v7
+  - uses: artemnovichkov/hinge@v0.4.0
+    id: hinge
+  # Build MyApp.app for the simulator here.
+  - run: |
+      xcrun simctl install "$HINGE_DEVICE" MyApp.app
+      xcrun simctl launch "$HINGE_DEVICE" com.example.MyApp
+      mkdir -p shots
+      for pose in close half open; do
+        hinge "$pose" --wait         # returns once the display has switched
+        sleep 1                      # let the app lay out again
+        hinge screenshot "shots/$pose.png"
+      done
+  - uses: actions/upload-artifact@v7
+    with:
+      name: shots
+      path: shots
+```
+
+| Input | Default | |
+|---|---|---|
+| `ios-version` | newest installed runtime that supports iPhone Duo | iOS version of the simulator, e.g. `27.1` |
+| `boot` | `true` | `false` only installs the CLI |
+
+The `udid` output is the simulator's UDID, for example for `xcodebuild -destination
+"id=${{ steps.hinge.outputs.udid }}"`. The action uses the selected Xcode, so run
+`xcode-select` before it if you need another one.
+
+**On other CI**, on a macOS runner with Xcode 27.1 or later:
 
 ```bash
 brew install artemnovichkov/tap/hinge
 UDID=$(xcrun simctl create ci-duo "iPhone Duo" com.apple.CoreSimulator.SimRuntime.iOS-27-1)
 xcrun simctl bootstatus "$UDID" -b
 export HINGE_DEVICE="$UDID"
-
-hinge open
-sleep 2.5                      # the display switches 1-2.5 s after the angle
-hinge screenshot unfolded.png
-hinge close
-sleep 2.5
-hinge screenshot folded.png
 ```
 
 The first `hinge` call builds the helper, which takes a few seconds.
@@ -144,7 +172,7 @@ rm -rf ~/.cache/hinge
 ### Usage
 
 ```
-Usage: hinge [-d <device>] [-t <seconds>] [--json] <command>
+Usage: hinge [-d <device>] [-t <seconds>] [--wait] [--json] <command>
 
 Commands:
   <degrees>                   Set hinge angle, 0 (closed) to 180 (flat)
@@ -166,6 +194,7 @@ Options:
   -d, --device <device>       Simulator UDID or name (default: $HINGE_DEVICE, else
                               the only booted iPhone Duo)
   -t, --timeout <seconds>     Seconds to confirm a new angle (default 2, 0 to skip)
+  -w, --wait                  After a fold, wait for the display to switch too
   -j, --json                  Print JSON (get, posture, orientation, screenshot)
   -h, --help                  Show this help
   -v, --version               Print version
@@ -183,6 +212,22 @@ without a hinge fails. `-t 0` sends the event without waiting.
 On iOS 27.3 the reported angle settles a few degrees away from the one you set: `hinge 129`
 reads back as 127-130°, or about 122° when opening from closed. That isn't an error, because
 the confirmation compares the angle CoreMotion says was commanded.
+
+#### Waiting for the display
+
+The simulator moves the UI to the other display some time after the angle changes: 1-2.5 s
+on iOS 27.1, a fraction of a second on iOS 27.3, longer on a busy machine. Until then a
+screenshot shows the old display. `--wait` holds the command until the switch is done, so
+you don't have to pick a `sleep`:
+
+```bash
+hinge open --wait && hinge screenshot inner.png
+```
+
+At 0° it waits for the cover and at 180° for the inner display, and fails if the display
+doesn't get there within 10 s. At other angles either display can be right, so it returns
+once the display switches, or after about 4 s if it doesn't. It works with every command
+that sets the angle, including `sweep`. It doesn't wait for your app to finish its layout.
 
 #### Choosing a simulator
 
@@ -208,8 +253,8 @@ On the iPhone Duo, `LCD` is the cover display and `LCD-1` the inner one. The `ac
 flag is what tells which display hosts the UI, not the backlight: a locked device keeps
 its display active with the backlight dimmed, a folded iPhone Duo lights its cover as
 `inactiveOn`, and the backlight follows a fold up to 3 s after `active` does. The switch
-itself takes 1-2.5 s after the angle changes, so give it a moment before you capture
-the screen.
+itself takes up to 2.5 s after the angle changes, so fold with [`--wait`](#waiting-for-the-display)
+before you capture the screen.
 
 `hinge screenshot <path>` captures the display that hosts the UI. If that display's
 backlight is still off, it waits up to 2 s for it to come on.
@@ -272,9 +317,9 @@ Device Hub's Rotate Left/Right on a foldable sends an event on the same usage pa
 ## Limitations
 
 - Simulator only. Physical devices are not supported.
-- The protocol is private and undocumented. It was verified with Xcode 27.1 and 27.2 on the iOS 27.1 runtime and may break with future releases.
+- The protocol is private and undocumented. It was verified with Xcode 27.1 and 27.2 on the iOS 27.1 runtime, and with Xcode 27.3 on iOS 27.1 and 27.3. It may break with future releases.
 - The Device Hub slider doesn't move when the angle changes from `hinge`.
-- Setting the angle and switching the display are two different things. `hinge` confirms the angle from CoreMotion; which display becomes active is left to the simulator, and it is not guaranteed. At an angle between 0° and 180° the result depends on the path the hinge took: a jump from 0° to 90° switches to the inner display, while 5° steps up to 90° stay on the cover, so a slow `sweep` can keep the previous display active until it reaches the end. Even 0° and 180° can be ignored — a simulator sometimes stops following the hinge while still reporting every new angle. Check the result with `posture`.
+- Setting the angle and switching the display are two different things. `hinge` confirms the angle from CoreMotion; which display becomes active is left to the simulator, and it is not guaranteed. `--wait` turns a missed switch at 0° or 180° into an error. At an angle between 0° and 180° the result depends on the path the hinge took: a jump from 0° to 90° switches to the inner display, while 5° steps up to 90° stay on the cover, so a slow `sweep` can keep the previous display active until it reaches the end. Even 0° and 180° can be ignored — a simulator sometimes stops following the hinge while still reporting every new angle. Check the result with `posture`.
 - `orient`, `orientation` and `rotate` use **device** orientations, the names `devicectl` reports. They are not interface orientations: a device in `landscape-right` shows a `landscape-left` interface.
 
 ## Troubleshooting
@@ -286,7 +331,7 @@ Device Hub's Rotate Left/Right on a foldable sends an event on the same usage pa
 | `failed to build helper` | `xcode-select -p` points at an Xcode without a foldable simulator SDK. Switch it with `sudo xcode-select -s /Applications/Xcode.app`. |
 | `no booted simulator` | Boot one: `xcrun simctl boot "iPhone Duo"`. |
 | `several iPhone Duo simulators are booted` / `no booted iPhone Duo` | `hinge` doesn't guess between simulators. Pass `-d <udid\|name>` or set `HINGE_DEVICE`. |
-| `posture` keeps naming the same `(active)` display after a fold | The simulator stopped following the hinge, although the angle still changes — unfolding to 180° can keep working while folding back to 0° no longer switches to the cover. Send the angle again after 1-2.5 s; if it persists, shut the simulator down and boot it again. |
+| `the angle is <n>, but the display did not switch` or `posture` keeps naming the same `(active)` display after a fold | The simulator stopped following the hinge, although the angle still changes — unfolding to 180° can keep working while folding back to 0° no longer switches to the cover. Send the angle again after 1-2.5 s; if it persists, shut the simulator down and boot it again. |
 | `Invalid argument` from `simctl io … screenshot` | A foldable has two displays; use `hinge screenshot` or pass `--display` (see [Posture and screenshots](#posture-and-screenshots)). |
 
 ## Contributing

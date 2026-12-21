@@ -13,10 +13,15 @@ NAME=""
 # Seconds to wait for CoreMotion to report a new angle; 0 sends without confirming.
 TIMEOUT=2
 JSON=0
+WAIT=0
+# Seconds --wait gives the display to switch at 0° and 180°, where it has to.
+DISPLAY_TIMEOUT=10
+# Seconds --wait gives it at other angles, where it may rightly stay as it is.
+DISPLAY_SETTLE=4
 
 usage() {
   cat <<EOF
-Usage: hinge [-d <device>] [-t <seconds>] [--json] <command>
+Usage: hinge [-d <device>] [-t <seconds>] [--wait] [--json] <command>
 
 Commands:
   <degrees>                   Set hinge angle, 0 (closed) to 180 (flat)
@@ -38,6 +43,7 @@ Options:
   -d, --device <device>       Simulator UDID or name (default: \$HINGE_DEVICE, else
                               the only booted iPhone Duo)
   -t, --timeout <seconds>     Seconds to confirm a new angle (default 2, 0 to skip)
+  -w, --wait                  After a fold, wait for the display to switch too
   -j, --json                  Print JSON (get, posture, orientation, screenshot)
   -h, --help                  Show this help
   -v, --version               Print version
@@ -229,6 +235,42 @@ read_displays() {
   if [[ $ACTIVE -lt 0 && $n -eq 1 ]]; then ACTIVE=0; DISPLAY_ACTIVE[0]=true; fi
 }
 
+# Runs a command that ends at the given angle. With --wait, also waits for the
+# simulator to move the UI to the display that goes with that angle.
+#
+# 0° belongs to the cover (the primary display) and 180° to the inner one, so not
+# getting there is an error. In between the display depends on the path the hinge
+# took, so there it only waits for a switch, or long enough to rule one out.
+fold() {
+  local target="$1" before expected="" limit=$DISPLAY_SETTLE deadline
+  shift
+  if [[ $WAIT -eq 0 ]]; then "$@"; return; fi
+
+  require_angle "$target"
+  read_displays
+  before=$ACTIVE
+  "$@"
+
+  case "$(awk -v angle="$target" 'BEGIN { print angle + 0 }')" in
+    0) expected=true limit=$DISPLAY_TIMEOUT ;;
+    180) expected=false limit=$DISPLAY_TIMEOUT ;;
+  esac
+  deadline=$((SECONDS + limit))
+  while :; do
+    read_displays
+    if [[ $ACTIVE -ge 0 && "${DISPLAY_BACKLIGHT[ACTIVE]}" != off ]]; then
+      if [[ -n "$expected" ]]; then
+        [[ "${DISPLAY_PRIMARY[ACTIVE]}" != "$expected" ]] || return 0
+      else
+        [[ $ACTIVE -eq $before ]] || return 0
+      fi
+    fi
+    [[ $SECONDS -lt $deadline ]] || break
+    sleep 0.1
+  done
+  [[ -z "$expected" ]] || die "the angle is $target, but the display did not switch within $DISPLAY_TIMEOUT s"
+}
+
 posture() {
   local angle orientation i flags
   angle="$(run_helper get 2>/dev/null)" || angle=""
@@ -301,6 +343,7 @@ main() {
         [[ $# -ge 2 ]] || die "missing value for $1"
         is_number "$2" || die "timeout must be a number: $2"
         TIMEOUT="$2"; shift 2 ;;
+      -w|--wait) WAIT=1; shift ;;
       -j|--json) JSON=1; shift ;;
       -v|--version) echo "$VERSION"; exit 0 ;;
       -h|--help|help) usage; exit 0 ;;
@@ -311,15 +354,24 @@ main() {
   [[ $# -gt 0 ]] || { usage; exit 64; }
   local cmd="$1" arg args=()
   shift
-  # --json also goes after the command, as in "hinge posture --json".
+  # --json and --wait also go after the command, as in "hinge posture --json".
   for arg in "$@"; do
-    case "$arg" in -j|--json) JSON=1 ;; *) args+=("$arg") ;; esac
+    case "$arg" in
+      -j|--json) JSON=1 ;;
+      -w|--wait) WAIT=1 ;;
+      *) args+=("$arg") ;;
+    esac
   done
   set -- ${args[@]+"${args[@]}"}
   if [[ $JSON -eq 1 ]]; then
     case "$cmd" in
       get|posture|orientation|screenshot) ;;
       *) die "--json works with get, posture, orientation, and screenshot" ;;
+    esac
+  fi
+  if [[ $WAIT -eq 1 ]]; then
+    case "$cmd" in
+      get|posture|screenshot|rotate|orient|orientation) die "--wait works with commands that set the angle" ;;
     esac
   fi
   case "$cmd" in
@@ -329,17 +381,17 @@ main() {
   resolve_device
 
   case "$cmd" in
-    set) [[ $# -eq 1 ]] || die "usage: hinge set <degrees>"; set_angle "$1" ;;
-    open|flat|unfolded) set_angle 180 ;;
-    close|closed|folded) set_angle 0 ;;
-    half|half-open) set_angle 90 ;;
+    set) [[ $# -eq 1 ]] || die "usage: hinge set <degrees>"; fold "$1" set_angle "$1" ;;
+    open|flat|unfolded) fold 180 set_angle 180 ;;
+    close|closed|folded) fold 0 set_angle 0 ;;
+    half|half-open) fold 90 set_angle 90 ;;
     sweep)
       [[ $# -ge 2 && $# -le 3 ]] || die "usage: hinge sweep <from> <to> [seconds]"
       local seconds="${3:-1}"
       require_angle "$1"
       require_angle "$2"
       is_number "$seconds" || die "not a number: $seconds"
-      run_helper sweep "$1" "$2" "$seconds"
+      fold "$2" run_helper sweep "$1" "$2" "$seconds"
       ;;
     get)
       local angle
@@ -355,7 +407,7 @@ main() {
       orientation="$(get_orientation)"
       if [[ $JSON -eq 1 ]]; then printf '{"orientation": %s}\n' "$(json_string "$orientation")"; else echo "$orientation"; fi
       ;;
-    *) set_angle "$cmd" ;;
+    *) fold "$cmd" set_angle "$cmd" ;;
   esac
 }
 
