@@ -151,6 +151,9 @@ The `udid` output is the simulator's UDID, for example for `xcodebuild -destinat
 "id=${{ steps.hinge.outputs.udid }}"`. The action uses the selected Xcode, so run
 `xcode-select` before it if you need another one.
 
+Hosted runners are slow for a while after the simulator boots, and a fold can take a minute
+or more there. `hinge` waits it out, but give the job a generous `timeout-minutes`.
+
 **On other CI**, on a macOS runner with Xcode 27.1 or later:
 
 ```bash
@@ -193,7 +196,7 @@ Commands:
 Options:
   -d, --device <device>       Simulator UDID or name (default: $HINGE_DEVICE, else
                               the only booted iPhone Duo)
-  -t, --timeout <seconds>     Seconds to confirm a new angle (default 2, 0 to skip)
+  -t, --timeout <seconds>     Seconds to confirm a new angle (default 10, 0 to skip)
   -w, --wait                  After a fold, wait for the display to switch too
   -j, --json                  Print JSON (get, posture, orientation, screenshot)
   -h, --help                  Show this help
@@ -225,7 +228,7 @@ hinge open --wait && hinge screenshot inner.png
 ```
 
 At 0° it waits for the cover and at 180° for the inner display, and fails if the display
-doesn't get there within 10 s. At other angles either display can be right, so it returns
+doesn't get there within 30 s. At other angles either display can be right, so it returns
 once the display switches, or after about 4 s if it doesn't. It works with every command
 that sets the angle, including `sweep`. It doesn't wait for your app to finish its layout.
 

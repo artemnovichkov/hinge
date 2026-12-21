@@ -11,11 +11,12 @@ DEVICE="${HINGE_DEVICE:-}"
 UDID=""
 NAME=""
 # Seconds to wait for CoreMotion to report a new angle; 0 sends without confirming.
-TIMEOUT=2
+# It returns as soon as the angle is there, so this only has to outlast a busy CI runner.
+TIMEOUT=10
 JSON=0
 WAIT=0
 # Seconds --wait gives the display to switch at 0° and 180°, where it has to.
-DISPLAY_TIMEOUT=10
+DISPLAY_TIMEOUT=30
 # Seconds --wait gives it at other angles, where it may rightly stay as it is.
 DISPLAY_SETTLE=4
 
@@ -42,7 +43,7 @@ Commands:
 Options:
   -d, --device <device>       Simulator UDID or name (default: \$HINGE_DEVICE, else
                               the only booted iPhone Duo)
-  -t, --timeout <seconds>     Seconds to confirm a new angle (default 2, 0 to skip)
+  -t, --timeout <seconds>     Seconds to confirm a new angle (default 10, 0 to skip)
   -w, --wait                  After a fold, wait for the display to switch too
   -j, --json                  Print JSON (get, posture, orientation, screenshot)
   -h, --help                  Show this help
@@ -204,13 +205,14 @@ display_field() {
 # active with the backlight dimmed, a folded Duo lights its cover as inactiveOn,
 # and the backlight follows a fold up to 3 s after "active". Some devices omit
 # "active", and then a lit backlight stands in for it.
+#
+# Fails when the displays can't be read, which a busy machine does now and then.
 read_displays() {
   local doc i=0 n=0 name active
-  doc="$(xcrun devicectl device info displays -d "$UDID" -q -j - 2>/dev/null)" \
-    || die "failed to read displays"
   DISPLAY_NAME=() DISPLAY_ID=() DISPLAY_PRIMARY=() DISPLAY_ACTIVE=() DISPLAY_BACKLIGHT=()
   DISPLAY_ROTATION=() DISPLAY_WIDTH=() DISPLAY_HEIGHT=() DISPLAY_SCALE=()
   ACTIVE=-1
+  doc="$(xcrun devicectl device info displays -d "$UDID" -q -j - 2>/dev/null)" || return 1
   while name="$(display_field "$doc" "$i" name)"; do
     if display_field "$doc" "$i" type.integrated >/dev/null; then
       DISPLAY_NAME[n]="$name"
@@ -230,10 +232,12 @@ read_displays() {
     fi
     i=$((i + 1))
   done
-  [[ $n -gt 0 ]] || die "the simulator reports no integrated display"
+  [[ $n -gt 0 ]] || return 1
   # Older runtimes report neither flag; a single display hosts the UI anyway.
   if [[ $ACTIVE -lt 0 && $n -eq 1 ]]; then ACTIVE=0; DISPLAY_ACTIVE[0]=true; fi
 }
+
+require_displays() { read_displays || die "failed to read the simulator's integrated displays"; }
 
 # Runs a command that ends at the given angle. With --wait, also waits for the
 # simulator to move the UI to the display that goes with that angle.
@@ -247,7 +251,9 @@ fold() {
   if [[ $WAIT -eq 0 ]]; then "$@"; return; fi
 
   require_angle "$target"
-  read_displays
+  # Unreadable displays leave this at -1. Then no switch can be told, and an angle in
+  # between waits its full time.
+  read_displays || true
   before=$ACTIVE
   "$@"
 
@@ -257,12 +263,11 @@ fold() {
   esac
   deadline=$((SECONDS + limit))
   while :; do
-    read_displays
-    if [[ $ACTIVE -ge 0 && "${DISPLAY_BACKLIGHT[ACTIVE]}" != off ]]; then
+    if read_displays && [[ $ACTIVE -ge 0 && "${DISPLAY_BACKLIGHT[ACTIVE]}" != off ]]; then
       if [[ -n "$expected" ]]; then
         [[ "${DISPLAY_PRIMARY[ACTIVE]}" != "$expected" ]] || return 0
       else
-        [[ $ACTIVE -eq $before ]] || return 0
+        [[ $before -lt 0 || $ACTIVE -eq $before ]] || return 0
       fi
     fi
     [[ $SECONDS -lt $deadline ]] || break
@@ -275,7 +280,7 @@ posture() {
   local angle orientation i flags
   angle="$(run_helper get 2>/dev/null)" || angle=""
   orientation="$(get_orientation)"
-  read_displays
+  require_displays
   if [[ $JSON -eq 1 ]]; then
     printf '{\n  "device": {"udid": %s, "name": %s},\n' "$(json_string "$UDID")" "$(json_string "$NAME")"
     printf '  "angle": %s,\n  "orientation": %s,\n' "${angle:-null}" "$(json_string "$orientation")"
@@ -312,10 +317,10 @@ posture() {
 # backlight a moment to come on.
 screenshot() {
   local path="$1" display args=() output attempt=0
-  read_displays
+  require_displays
   while [[ $ACTIVE -ge 0 && "${DISPLAY_BACKLIGHT[ACTIVE]}" == off && $attempt -lt 8 ]]; do
     sleep 0.25
-    read_displays
+    require_displays
     attempt=$((attempt + 1))
   done
   [[ $ACTIVE -ge 0 ]] || die "no display hosts the UI (is the simulator still booting?)"
@@ -375,9 +380,11 @@ main() {
     esac
   fi
   case "$cmd" in
-    set|open|flat|unfolded|close|closed|folded|half|half-open|sweep|get|posture|screenshot|rotate|orient|orientation) ;;
+    set|open|flat|unfolded|close|closed|folded|half|half-open|sweep|get|posture|screenshot|rotate|orient|orientation|build-helper) ;;
     *) is_number "$cmd" || { usage >&2; exit 64; } ;;
   esac
+  # For action.yml: compiling is slow while a simulator boots, so it builds the helper first.
+  if [[ "$cmd" == build-helper ]]; then helper_path >/dev/null; return; fi
   resolve_device
 
   case "$cmd" in

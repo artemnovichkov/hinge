@@ -22,10 +22,13 @@ runs:
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
+        BOOT: ${{ inputs.boot }}
       run: |
         [[ "$RUNNER_OS" == macOS ]] || { echo "::error::hinge needs a macOS runner with Xcode 27.1 or later, such as xcode-27"; exit 1; }
         echo "$ACTION_PATH/bin" >> "$GITHUB_PATH"
         "$ACTION_PATH/bin/hinge" -v
+        # Before the simulator boots: a runner that is busy booting takes minutes to compile.
+        [[ "$BOOT" != true ]] || "$ACTION_PATH/bin/hinge" build-helper
     - name: Boot iPhone Duo
       id: boot
       if: inputs.boot == 'true'
