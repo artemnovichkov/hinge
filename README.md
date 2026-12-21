@@ -117,8 +117,8 @@ ln -s "$PWD/hinge/bin/hinge" /usr/local/bin/hinge
 
 When `hinge` is on `PATH`, the skill can use it instead of its bundled copy.
 
-**On GitHub Actions**, the action installs `hinge`, boots an iPhone Duo simulator, checks
-that it folds, and exports it as `HINGE_DEVICE`. This captures your app in every pose:
+**On GitHub Actions**, the action installs `hinge`, boots an iPhone Duo simulator, opens
+Settings on it, and exports it as `HINGE_DEVICE`. This captures your app in every pose:
 
 ```yaml
 runs-on: xcode-27
@@ -151,9 +151,9 @@ The `udid` output is the simulator's UDID, for example for `xcodebuild -destinat
 "id=${{ steps.hinge.outputs.udid }}"`. The action uses the selected Xcode, so run
 `xcode-select` before it if you need another one.
 
-Hosted runners are slow for a while after the simulator boots, so the action takes several
-minutes: give the job a generous `timeout-minutes`. Some simulators stop following the hinge
-after their first unfold, and the action reboots those.
+Hosted runners are slow for a while after the simulator boots, so a step can take
+minutes: give the job a generous `timeout-minutes`. Fold with an app open: on the Home Screen
+of a fresh boot the UI often stays on the inner display. That is why the action opens Settings.
 
 **On other CI**, on a macOS runner with Xcode 27.1 or later:
 
@@ -161,6 +161,7 @@ after their first unfold, and the action reboots those.
 brew install artemnovichkov/tap/hinge
 UDID=$(xcrun simctl create ci-duo "iPhone Duo" com.apple.CoreSimulator.SimRuntime.iOS-27-1)
 xcrun simctl bootstatus "$UDID" -b
+xcrun simctl launch "$UDID" com.apple.Preferences  # or your app; see the note above
 export HINGE_DEVICE="$UDID"
 ```
 
@@ -335,7 +336,7 @@ Device Hub's Rotate Left/Right on a foldable sends an event on the same usage pa
 | `failed to build helper` | `xcode-select -p` points at an Xcode without a foldable simulator SDK. Switch it with `sudo xcode-select -s /Applications/Xcode.app`. |
 | `no booted simulator` | Boot one: `xcrun simctl boot "iPhone Duo"`. |
 | `several iPhone Duo simulators are booted` / `no booted iPhone Duo` | `hinge` doesn't guess between simulators. Pass `-d <udid\|name>` or set `HINGE_DEVICE`. |
-| `the angle is <n>, but the display did not switch` or `posture` keeps naming the same `(active)` display after a fold | The simulator stopped following the hinge, although the angle still changes — unfolding to 180° can keep working while folding back to 0° no longer switches to the cover. Send the angle again after 1-2.5 s; if it persists, shut the simulator down and boot it again. |
+| `the angle is <n>, but the display did not switch` or `posture` keeps naming the same `(active)` display after a fold | The simulator stopped following the hinge, although the angle still changes — unfolding to 180° can keep working while folding back to 0° no longer switches to the cover. This happens on the Home Screen of a freshly booted simulator: open any app, and the display switches without another fold. If an app is already open, shut the simulator down and boot it again. |
 | `Invalid argument` from `simctl io … screenshot` | A foldable has two displays; use `hinge screenshot` or pass `--display` (see [Posture and screenshots](#posture-and-screenshots)). |
 
 ## Contributing

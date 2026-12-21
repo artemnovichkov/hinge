@@ -34,7 +34,6 @@ runs:
       if: inputs.boot == 'true'
       shell: bash
       env:
-        ACTION_PATH: ${{ github.action_path }}
         IOS_VERSION: ${{ inputs.ios-version }}
       run: |
         # The newest runtime isn't always one that can run an iPhone Duo, so ask each what it supports.
@@ -57,16 +56,9 @@ runs:
         xcrun simctl bootstatus "$udid" -b
         echo "Booted $udid on $runtime"
 
-        # Some simulators never move the UI back to the cover after their first unfold, whatever
-        # angle they get. Only a reboot helps, so fold it once here instead of in the user's steps.
-        folds() { "$ACTION_PATH/bin/hinge" -d "$udid" open --wait && "$ACTION_PATH/bin/hinge" -d "$udid" close --wait; }
-        for attempt in 1 2 3 4; do
-          if folds; then break; fi
-          [[ $attempt -lt 4 ]] || { echo "::error::the simulator does not fold after $attempt boots"; exit 1; }
-          echo "The simulator does not follow the hinge, rebooting it"
-          xcrun simctl shutdown "$udid"
-          xcrun simctl bootstatus "$udid" -b
-        done
-        echo "Folds after $attempt boot(s)"
+        # On the Home Screen of a fresh boot the UI often stays on the inner display when the
+        # device folds, until an app opens. So open one here.
+        xcrun simctl launch "$udid" com.apple.Preferences \
+          || echo "::warning::could not open Settings; open an app before the first fold"
         echo "udid=$udid" >> "$GITHUB_OUTPUT"
         echo "HINGE_DEVICE=$udid" >> "$GITHUB_ENV"

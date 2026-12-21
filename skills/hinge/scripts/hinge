@@ -248,7 +248,7 @@ require_displays() { read_displays || die "failed to read the simulator's integr
 # getting there is an error. In between the display depends on the path the hinge
 # took, so there it only waits for a switch, or long enough to rule one out.
 fold() {
-  local target="$1" before expected="" limit=$DISPLAY_SETTLE deadline
+  local target="$1" before expected="" limit=$DISPLAY_SETTLE deadline last=0
   shift
   if [[ $WAIT -eq 0 ]]; then "$@"; return; fi
 
@@ -264,7 +264,10 @@ fold() {
     180) expected=false limit=$DISPLAY_TIMEOUT ;;
   esac
   deadline=$((SECONDS + limit))
-  while :; do
+  # On a busy machine one read can outlast the limit and still describe the display before
+  # the switch, so only a read that began after the deadline can end the wait.
+  while [[ $last -eq 0 ]]; do
+    [[ $SECONDS -lt $deadline ]] || last=1
     if read_displays && [[ $ACTIVE -ge 0 && "${DISPLAY_BACKLIGHT[ACTIVE]}" != off ]]; then
       if [[ -n "$expected" ]]; then
         [[ "${DISPLAY_PRIMARY[ACTIVE]}" != "$expected" ]] || return 0
@@ -272,10 +275,9 @@ fold() {
         [[ $before -lt 0 || $ACTIVE -eq $before ]] || return 0
       fi
     fi
-    [[ $SECONDS -lt $deadline ]] || break
     sleep 0.1
   done
-  [[ -z "$expected" ]] || die "the angle is $target, but the display did not switch within $DISPLAY_TIMEOUT s; if it stays that way, reboot the simulator"
+  [[ -z "$expected" ]] || die "the angle is $target, but the display did not switch within $DISPLAY_TIMEOUT s; if no app is open, open one: a freshly booted simulator can ignore a fold on the Home Screen"
 }
 
 posture() {
