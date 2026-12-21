@@ -11,8 +11,7 @@ DEVICE="${HINGE_DEVICE:-}"
 UDID=""
 NAME=""
 # Seconds to wait for CoreMotion to report a new angle; 0 sends without confirming.
-# It returns as soon as the angle is there, so this only has to outlast a busy CI runner.
-TIMEOUT=10
+TIMEOUT=5
 JSON=0
 WAIT=0
 # Seconds --wait gives the display to switch at 0° and 180°, where it has to.
@@ -43,7 +42,7 @@ Commands:
 Options:
   -d, --device <device>       Simulator UDID or name (default: \$HINGE_DEVICE, else
                               the only booted iPhone Duo)
-  -t, --timeout <seconds>     Seconds to confirm a new angle (default 10, 0 to skip)
+  -t, --timeout <seconds>     Seconds to confirm a new angle (default 5, 0 to skip)
   -w, --wait                  After a fold, wait for the display to switch too
   -j, --json                  Print JSON (get, posture, orientation, screenshot)
   -h, --help                  Show this help
@@ -136,15 +135,18 @@ helper_path() {
 
 run_helper() {
   local bin
-  bin="$(helper_path)"
+  bin="$(helper_path)" || return 1
   xcrun simctl spawn "$UDID" "$bin" "$@"
 }
 
 # The helper confirms the angle from CoreMotion, so a simulator without a hinge
 # fails here instead of reporting a change that never happened.
+#
+# On a busy machine CoreMotion can leave a process without updates although the hinge
+# moved, however long it waits. A second process sees the angle, so it gets one try more.
 set_angle() {
   require_angle "$1"
-  run_helper set "$1" "$TIMEOUT"
+  run_helper set "$1" "$TIMEOUT" 2>/dev/null || run_helper set "$1" "$TIMEOUT"
 }
 
 # Prints the current orientation in the event's naming, e.g. "landscape-left".
@@ -273,7 +275,7 @@ fold() {
     [[ $SECONDS -lt $deadline ]] || break
     sleep 0.1
   done
-  [[ -z "$expected" ]] || die "the angle is $target, but the display did not switch within $DISPLAY_TIMEOUT s"
+  [[ -z "$expected" ]] || die "the angle is $target, but the display did not switch within $DISPLAY_TIMEOUT s; if it stays that way, reboot the simulator"
 }
 
 posture() {

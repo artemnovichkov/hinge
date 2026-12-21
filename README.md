@@ -117,8 +117,8 @@ ln -s "$PWD/hinge/bin/hinge" /usr/local/bin/hinge
 
 When `hinge` is on `PATH`, the skill can use it instead of its bundled copy.
 
-**On GitHub Actions**, the action installs `hinge`, boots an iPhone Duo simulator and
-exports it as `HINGE_DEVICE`. This captures your app in every pose:
+**On GitHub Actions**, the action installs `hinge`, boots an iPhone Duo simulator, checks
+that it folds, and exports it as `HINGE_DEVICE`. This captures your app in every pose:
 
 ```yaml
 runs-on: xcode-27
@@ -151,8 +151,9 @@ The `udid` output is the simulator's UDID, for example for `xcodebuild -destinat
 "id=${{ steps.hinge.outputs.udid }}"`. The action uses the selected Xcode, so run
 `xcode-select` before it if you need another one.
 
-Hosted runners are slow for a while after the simulator boots, and a fold can take a minute
-or more there. `hinge` waits it out, but give the job a generous `timeout-minutes`.
+Hosted runners are slow for a while after the simulator boots, so the action takes several
+minutes: give the job a generous `timeout-minutes`. Some simulators stop following the hinge
+after their first unfold, and the action reboots those.
 
 **On other CI**, on a macOS runner with Xcode 27.1 or later:
 
@@ -196,7 +197,7 @@ Commands:
 Options:
   -d, --device <device>       Simulator UDID or name (default: $HINGE_DEVICE, else
                               the only booted iPhone Duo)
-  -t, --timeout <seconds>     Seconds to confirm a new angle (default 10, 0 to skip)
+  -t, --timeout <seconds>     Seconds to confirm a new angle (default 5, 0 to skip)
   -w, --wait                  After a fold, wait for the display to switch too
   -j, --json                  Print JSON (get, posture, orientation, screenshot)
   -h, --help                  Show this help
