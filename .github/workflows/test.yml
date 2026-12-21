@@ -1,0 +1,84 @@
+name: Test
+on:
+  push:
+    paths: [action.yml, bin/**, skills/hinge/scripts/**, .github/workflows/test.yml]
+  pull_request:
+    paths: [action.yml, bin/**, skills/hinge/scripts/**, .github/workflows/test.yml]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  fold:
+    # A branch of this repository already ran on push.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    name: Xcode ${{ matrix.xcode }}, iOS ${{ matrix.ios }}
+    runs-on: xcode-27
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { xcode: "27.1", ios: "27.1" }
+          - { xcode: "27.2", ios: "27.2" }
+          - { xcode: "27.3", ios: "27.2" }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Select Xcode
+        run: sudo xcode-select -s "/Applications/Xcode_${{ matrix.xcode }}.app"
+      - name: Set up hinge
+        id: hinge
+        uses: ./
+        with:
+          ios-version: ${{ matrix.ios }}
+      - name: Fold with --wait
+        env:
+          UDID: ${{ steps.hinge.outputs.udid }}
+        run: |
+          [[ -n "$UDID" && "$HINGE_DEVICE" == "$UDID" ]]
+          # Prints true when the UI is on the cover, the primary display.
+          on_cover() { hinge posture --json | jq '.displays[] | select(.active) | .primary'; }
+          expect() {
+            local actual
+            actual="$(on_cover)"
+            echo "$1: on cover = $actual"
+            [[ "$actual" == "$2" ]] || { hinge posture; echo "::error::$1: expected on cover = $2"; exit 1; }
+          }
+          for i in 1 2 3; do
+            time hinge open --wait
+            expect "open $i" false
+            time hinge close --wait
+            expect "close $i" true
+          done
+          hinge sweep 0 180 1 --wait
+          expect "sweep to 180" false
+          hinge set 0 --wait
+          expect "set 0" true
+      - name: Capture every pose, as in the README
+        run: |
+          mkdir -p shots
+          xcrun simctl launch "$HINGE_DEVICE" com.apple.Preferences
+          for pose in close half open; do
+            hinge "$pose" --wait
+            sleep 1
+            hinge screenshot "shots/$pose.png"
+          done
+          sips -g pixelWidth -g pixelHeight shots/*.png
+      - name: Reject wrong arguments
+        run: |
+          if hinge posture --wait; then echo "::error::posture took --wait"; exit 1; fi
+          if hinge 200 --wait; then echo "::error::200° was accepted"; exit 1; fi
+      - name: Report the display right after a fold without --wait
+        run: |
+          for pose in close open close open; do
+            hinge "$pose"
+            echo "$pose: $(hinge posture --json | jq -r .activeDisplay)"
+            sleep 4
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-xcode-${{ matrix.xcode }}
+          path: shots
+          if-no-files-found: ignore

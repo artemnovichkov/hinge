@@ -1,0 +1,56 @@
+name: Set up hinge
+description: Install the hinge CLI and boot an iPhone Duo simulator to fold in later steps
+author: Artem Novichkov
+branding:
+  icon: smartphone
+  color: orange
+inputs:
+  ios-version:
+    description: iOS version of the simulator, e.g. 27.1. Defaults to the newest installed runtime that supports iPhone Duo.
+    default: ""
+  boot:
+    description: Create and boot an iPhone Duo simulator. Set to false to only install the CLI.
+    default: "true"
+outputs:
+  udid:
+    description: UDID of the booted simulator, also exported as HINGE_DEVICE
+    value: ${{ steps.boot.outputs.udid }}
+runs:
+  using: composite
+  steps:
+    - name: Install hinge
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        [[ "$RUNNER_OS" == macOS ]] || { echo "::error::hinge needs a macOS runner with Xcode 27.1 or later, such as xcode-27"; exit 1; }
+        echo "$ACTION_PATH/bin" >> "$GITHUB_PATH"
+        "$ACTION_PATH/bin/hinge" -v
+    - name: Boot iPhone Duo
+      id: boot
+      if: inputs.boot == 'true'
+      shell: bash
+      env:
+        IOS_VERSION: ${{ inputs.ios-version }}
+      run: |
+        # The newest runtime isn't always one that can run an iPhone Duo, so ask each what it supports.
+        pick="$(xcrun simctl list runtimes -j | jq -r --arg version "$IOS_VERSION" '
+          [.runtimes[]
+            | select(.isAvailable and (.identifier | contains(".iOS-")))
+            | select($version == "" or .version == $version or (.version | startswith($version + ".")))
+            | . as $runtime
+            | (.supportedDeviceTypes // [])[]
+            | select(.identifier | contains(".iPhone-Duo"))
+            | {version: ($runtime.version | split(".") | map(tonumber)), type: .identifier, runtime: $runtime.identifier}]
+          | sort_by(.version) | last // empty | "\(.type) \(.runtime)"')"
+        if [[ -z "$pick" ]]; then
+          echo "::error::no installed iOS ${IOS_VERSION:+$IOS_VERSION }runtime supports iPhone Duo"
+          xcrun simctl list runtimes
+          exit 1
+        fi
+        read -r type runtime <<< "$pick"
+        udid="$(xcrun simctl create "iPhone Duo (hinge)" "$type" "$runtime")"
+        xcrun simctl bootstatus "$udid" -b
+        echo "Booted $udid on $runtime"
+        echo "udid=$udid" >> "$GITHUB_OUTPUT"
+        echo "HINGE_DEVICE=$udid" >> "$GITHUB_ENV"
