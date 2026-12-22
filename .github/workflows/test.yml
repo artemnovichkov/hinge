@@ -27,9 +27,14 @@ jobs:
       - uses: actions/checkout@v7
       - name: Select Xcode
         run: sudo xcode-select -s "/Applications/Xcode_${{ matrix.xcode }}.app"
+      # A checkout keeps symlinks, but the runner turns them into files when it downloads an action.
+      - name: Copy the action as the runner does
+        run: |
+          mkdir downloaded
+          cp -RL action.yml bin skills downloaded/
       - name: Set up hinge
         id: hinge
-        uses: ./
+        uses: ./downloaded
         with:
           ios-version: ${{ matrix.ios }}
       - name: Fold with --wait
