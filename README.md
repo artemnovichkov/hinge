@@ -124,7 +124,7 @@ Settings on it, and exports it as `HINGE_DEVICE`. This captures your app in ever
 runs-on: xcode-27
 steps:
   - uses: actions/checkout@v7
-  - uses: artemnovichkov/hinge@v0.4.0
+  - uses: artemnovichkov/hinge@v0.4.1
     id: hinge
   # Build MyApp.app for the simulator here.
   - run: |

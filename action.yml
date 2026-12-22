@@ -25,10 +25,13 @@ runs:
         BOOT: ${{ inputs.boot }}
       run: |
         [[ "$RUNNER_OS" == macOS ]] || { echo "::error::hinge needs a macOS runner with Xcode 27.1 or later, such as xcode-27"; exit 1; }
-        echo "$ACTION_PATH/bin" >> "$GITHUB_PATH"
-        "$ACTION_PATH/bin/hinge" -v
+        # Not bin/hinge: the runner copies actions without their symlinks, and hinge looks for
+        # its helper next to itself.
+        scripts="$ACTION_PATH/skills/hinge/scripts"
+        echo "$scripts" >> "$GITHUB_PATH"
+        "$scripts/hinge" -v
         # Before the simulator boots: a runner that is busy booting takes minutes to compile.
-        [[ "$BOOT" != true ]] || "$ACTION_PATH/bin/hinge" build-helper
+        [[ "$BOOT" != true ]] || "$scripts/hinge" build-helper
     - name: Boot iPhone Duo
       id: boot
       if: inputs.boot == 'true'
