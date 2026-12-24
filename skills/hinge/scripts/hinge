@@ -201,7 +201,8 @@ display_field() {
 }
 
 # Reads the integrated displays into the DISPLAY_* arrays and sets ACTIVE to the
-# index of the one that hosts the UI, or -1.
+# index of the one that hosts the UI, or -1. ACTIVE_COUNT is how many are active: for a
+# moment during a switch that is both, and ACTIVE is then just the first.
 #
 # That is the "active" flag, not the backlight: a locked device keeps its display
 # active with the backlight dimmed, a folded Duo lights its cover as inactiveOn,
@@ -213,7 +214,7 @@ read_displays() {
   local doc i=0 n=0 name active
   DISPLAY_NAME=() DISPLAY_ID=() DISPLAY_PRIMARY=() DISPLAY_ACTIVE=() DISPLAY_BACKLIGHT=()
   DISPLAY_ROTATION=() DISPLAY_WIDTH=() DISPLAY_HEIGHT=() DISPLAY_SCALE=()
-  ACTIVE=-1
+  ACTIVE=-1 ACTIVE_COUNT=0
   doc="$(xcrun devicectl device info displays -d "$UDID" -q -j - 2>/dev/null)" || return 1
   while name="$(display_field "$doc" "$i" name)"; do
     if display_field "$doc" "$i" type.integrated >/dev/null; then
@@ -229,14 +230,17 @@ read_displays() {
         case "${DISPLAY_BACKLIGHT[n]}" in off|unknown) active=false ;; *) active=true ;; esac
       fi
       DISPLAY_ACTIVE[n]="$active"
-      if [[ "$active" == true && "$ACTIVE" -lt 0 ]]; then ACTIVE=$n; fi
+      if [[ "$active" == true ]]; then
+        ACTIVE_COUNT=$((ACTIVE_COUNT + 1))
+        [[ $ACTIVE -ge 0 ]] || ACTIVE=$n
+      fi
       n=$((n + 1))
     fi
     i=$((i + 1))
   done
   [[ $n -gt 0 ]] || return 1
   # Older runtimes report neither flag; a single display hosts the UI anyway.
-  if [[ $ACTIVE -lt 0 && $n -eq 1 ]]; then ACTIVE=0; DISPLAY_ACTIVE[0]=true; fi
+  if [[ $ACTIVE -lt 0 && $n -eq 1 ]]; then ACTIVE=0 ACTIVE_COUNT=1; DISPLAY_ACTIVE[0]=true; fi
 }
 
 require_displays() { read_displays || die "failed to read the simulator's integrated displays"; }
@@ -268,7 +272,8 @@ fold() {
   # the switch, so only a read that began after the deadline can end the wait.
   while [[ $last -eq 0 ]]; do
     [[ $SECONDS -lt $deadline ]] || last=1
-    if read_displays && [[ $ACTIVE -ge 0 && "${DISPLAY_BACKLIGHT[ACTIVE]}" != off ]]; then
+    # With both displays active the switch is still under way.
+    if read_displays && [[ $ACTIVE_COUNT -eq 1 && "${DISPLAY_BACKLIGHT[ACTIVE]}" != off ]]; then
       if [[ -n "$expected" ]]; then
         [[ "${DISPLAY_PRIMARY[ACTIVE]}" != "$expected" ]] || return 0
       else
@@ -277,7 +282,7 @@ fold() {
     fi
     sleep 0.1
   done
-  [[ -z "$expected" ]] || die "the angle is $target, but the display did not switch within $DISPLAY_TIMEOUT s; if no app is open, open one: a freshly booted simulator can ignore a fold on the Home Screen"
+  [[ -z "$expected" ]] || die "the angle is $target, but the display did not finish switching within $DISPLAY_TIMEOUT s; if no app is open, open one: a freshly booted simulator can ignore a fold on the Home Screen"
 }
 
 posture() {
